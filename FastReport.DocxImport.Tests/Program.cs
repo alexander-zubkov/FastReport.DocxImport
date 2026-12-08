@@ -55,18 +55,6 @@ internal static class Program
         static bool GapIncludes(float actual, float requested, float step) =>
             actual >= requested - 0.001f && actual < requested + step + 0.001f;
 
-        static float MeasureVisibleCellHeight(TableCell cell, float width)
-        {
-            var text = System.Text.RegularExpressions.Regex.Replace(cell.Text, "<[^>]*>", "");
-            text = System.Net.WebUtility.HtmlDecode(text).Replace("\t", "    ");
-            if (string.IsNullOrWhiteSpace(text)) return 0;
-            var contentWidth = Math.Max(1, (int)Math.Floor(width - cell.Padding.Horizontal - 2));
-            var measured = TextRenderer.MeasureText(text, cell.Font,
-                new Size(contentWidth, 100000),
-                TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding);
-            return measured.Height + cell.Padding.Vertical + 2;
-        }
-
         var geometryGrid = 2.5f * FastReport.Utils.Units.Millimeters;
 
         static bool HasDarkPixelNear(Bitmap image, float x, float y)
@@ -475,17 +463,56 @@ internal static class Program
         var wrappedTable = wrappedTableReport.AllObjects.OfType<TableObject>().Single();
         var wrappedCell = wrappedTable[0, 0];
         var wrappedWidth = wrappedTable.Columns[0].Width + wrappedTable.Columns[1].Width;
-        var wrappedRequiredHeight = MeasureVisibleCellHeight(wrappedCell, wrappedWidth);
         var wrappedActualHeight = wrappedTable.Rows[0].Height + wrappedTable.Rows[1].Height;
-        Check(wrappedCell.ColSpan == 2 && wrappedCell.RowSpan == 2 &&
-              wrappedRequiredHeight > 40 && wrappedActualHeight + 0.1f >= wrappedRequiredHeight,
+        using var probeReport = new Report();
+        var probePage = new ReportPage();
+        probeReport.Pages.Add(probePage);
+        var probeBand = new DataBand();
+        probePage.Bands.Add(probeBand);
+        var probeTable = new TableObject { ColumnCount = 1, RowCount = 1 };
+        probeTable.Columns[0].Width = wrappedWidth;
+        probeBand.Objects.Add(probeTable);
+        var nativeHeightProbe = probeTable[0, 0];
+        nativeHeightProbe.Text = wrappedCell.Text;
+        nativeHeightProbe.Font = wrappedCell.Font;
+        nativeHeightProbe.Padding = wrappedCell.Padding;
+        nativeHeightProbe.WordWrap = wrappedCell.WordWrap;
+        nativeHeightProbe.TextRenderType = wrappedCell.TextRenderType;
+        nativeHeightProbe.AllowExpressions = wrappedCell.AllowExpressions;
+        var nativeRequiredHeight = nativeHeightProbe.CalcHeight();
+        Check(Math.Abs(nativeHeightProbe.Width - wrappedWidth) < 0.01f &&
+              wrappedCell.ColSpan == 2 && wrappedCell.RowSpan == 2 &&
+              nativeRequiredHeight > 40 && wrappedActualHeight + 0.1f >= nativeRequiredHeight,
             "A wrapped vertically and horizontally merged cell was assigned too little height.");
+        Check(Math.Abs(wrappedCell.Width - wrappedWidth) < 0.01f &&
+              nativeRequiredHeight > 40 && wrappedActualHeight + 0.1f >= nativeRequiredHeight &&
+              wrappedActualHeight < nativeRequiredHeight + geometryGrid + 0.1f,
+            "Merged cell height must be calculated by FastReport at the full spanned width and snapped to the grid.");
         Check(wrappedTableReport.Prepare() && wrappedTableReport.PreparedPages.Count == 1,
             "The wrapped merged-cell report did not prepare as one page.");
         var wrappedPdfText = System.Text.RegularExpressions.Regex.Replace(
             ExportText(wrappedTableReport), @"\s+", " ");
-        Check(wrappedPdfText.Contains("merged cell contains enough words"),
+        Check(wrappedPdfText.Contains(mergedCellText),
             "Wrapped merged-cell content was clipped during report preparation.");
+
+        using var formattedCellDoc = Document(
+            "<w:tbl><w:tblGrid><w:gridCol w:w=\"1000\"/></w:tblGrid><w:tr><w:tc><w:p>" +
+            "<w:r><w:rPr><w:sz w:val=\"36\"/><w:b/></w:rPr><w:t>Large bold words that wrap across lines</w:t></w:r>" +
+            "<w:r><w:rPr><w:sz w:val=\"18\"/></w:rPr><w:t> and smaller words too.</w:t></w:r>" +
+            "</w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:fldSimple w:instr=\"NUMPAGES \\* Arabic\">" +
+            "<w:r><w:t>1</w:t></w:r></w:fldSimple></w:p></w:tc></w:tr>" +
+            "<w:tr><w:tc><w:p><w:fldSimple w:instr=\"PAGE\"><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p></w:tc></w:tr></w:tbl>");
+        using var formattedCellReport = new Report();
+        plugin.LoadReport(formattedCellReport, formattedCellDoc);
+        var formattedTable = formattedCellReport.AllObjects.OfType<TableObject>().Single();
+        var formattedCell = formattedTable[0, 0];
+        Check(formattedCell.TextRenderType == TextRenderType.HtmlParagraph &&
+              formattedCell.CalcHeight() > 18 &&
+              formattedTable.Rows[0].Height + 0.1f >= formattedCell.CalcHeight() &&
+              formattedTable[0, 1].Text == "[TotalPages]" && formattedTable[0, 1].AllowExpressions &&
+              formattedTable[0, 2].Text == "[Page#]" && formattedTable[0, 2].AllowExpressions &&
+              formattedCellReport.Prepare(),
+            "FastReport measurement must handle mixed formatting and dynamic fields in table cells.");
 
         var tableImageDoc = "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">" +
             "<w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t>cell text</w:t>" + imageDrawing.Replace("IMAGE_REL", "rImage") +
@@ -828,18 +855,16 @@ internal static class Program
                     "The footer PAGE field must remain dynamic instead of importing the cached number 245.");
                 var oversizedCell = fixtureCells.Single(cell =>
                     cell.Text.Contains("Проверка целостности электрического провода и вилки"));
-                var requiredHeight = MeasureVisibleCellHeight(oversizedCell, oversizedCell.Width);
+                var requiredHeight = oversizedCell.CalcHeight();
                 var actualHeight = Enumerable.Range(oversizedCell.Address.Y, oversizedCell.RowSpan)
                     .Sum(row => oversizedCell.Table.Rows[row].Height);
                 Check(requiredHeight > 18 && actualHeight + 0.1f >= requiredHeight,
                     "A wrapped inventory table cell is shorter than its measured content.");
                 foreach (var cell in fixtureCells.Where(cell => !string.IsNullOrWhiteSpace(cell.Text)))
                 {
-                    var cellWidth = Enumerable.Range(cell.Address.X, cell.ColSpan)
-                        .Sum(column => cell.Table.Columns[column].Width);
                     var cellHeight = Enumerable.Range(cell.Address.Y, cell.RowSpan)
                         .Sum(row => cell.Table.Rows[row].Height);
-                    Check(cellHeight + 0.1f >= MeasureVisibleCellHeight(cell, cellWidth),
+                    Check(cellHeight + 0.1f >= cell.CalcHeight(),
                         "An inventory table cell is shorter than its measured wrapped content: " + cell.Text);
                 }
             }

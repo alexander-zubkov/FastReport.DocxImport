@@ -86,27 +86,6 @@ internal static class DocxReportBuilder
         if (layout.BottomMarginMillimeters is float bottom) page.BottomMargin = bottom;
     }
 
-    private static float MeasureCellHeight(DocxTableCell cell, float width, Padding padding)
-    {
-        var text = GetText(cell.Runs, cell.TextRenderType, cell.FontName, cell.FontSize);
-        if (cell.TextRenderType == TextRenderType.HtmlParagraph)
-        {
-            text = System.Text.RegularExpressions.Regex.Replace(text, "<[^>]*>", "");
-            text = System.Net.WebUtility.HtmlDecode(text);
-        }
-        text = text.Replace("\t", "    ");
-        if (string.IsNullOrWhiteSpace(text)) return 0;
-
-        var fontSize = Math.Max(cell.FontSize,
-            cell.Runs.Select(run => run.FontSize).DefaultIfEmpty(cell.FontSize).Max());
-        using var font = CreateFont(cell.FontName, fontSize, cell.FontStyle);
-        var contentWidth = Math.Max(1, (int)Math.Floor(width - padding.Horizontal - 2));
-        var measured = TextRenderer.MeasureText(text, font,
-            new Size(contentWidth, 100000),
-            TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding);
-        return measured.Height + padding.Vertical + 2;
-    }
-
     private static void AddParagraph(BandBase band, DocxParagraph paragraph, float width, ref float top)
     {
         var left = SnapUp(Clamp(paragraph.Indent, 0, Math.Max(0, width - GridStep)));
@@ -161,6 +140,10 @@ internal static class DocxReportBuilder
             }
         }
 
+        table.Width = columnWidths.Sum();
+        table.Height = rowHeights.Sum();
+        band.Objects.Add(table);
+
         for (var row = 0; row < source.Rows.Count; row++)
         {
             for (var column = 0; column < columnCount; column++)
@@ -188,10 +171,17 @@ internal static class DocxReportBuilder
                 anchor.RowSpan = Clamp(anchor.RowSpan, 1, source.Rows.Count - row);
                 cell.ColSpan = anchor.ColumnSpan;
                 cell.RowSpan = anchor.RowSpan;
+            }
+        }
 
-                var cellWidth = columnWidths.Skip(column).Take(anchor.ColumnSpan).Sum();
+        for (var row = 0; row < source.Rows.Count; row++)
+        {
+            foreach (var anchor in source.Rows[row])
+            {
+                if (anchor.IsContinuation || anchor.GridStart >= columnCount) continue;
+                var cell = table[anchor.GridStart, row];
                 var currentHeight = rowHeights.Skip(row).Take(anchor.RowSpan).Sum();
-                var measured = MeasureCellHeight(anchor, cellWidth, cell.Padding);
+                var measured = cell.CalcHeight();
                 if (measured > currentHeight)
                     rowHeights[row + anchor.RowSpan - 1] += SnapUp(measured - currentHeight);
             }
@@ -202,7 +192,6 @@ internal static class DocxReportBuilder
         table.Width = columnWidths.Sum();
         table.Height = rowHeights.Sum();
 
-        band.Objects.Add(table);
         table.CreateUniqueName();
         for (var column = 0; column < table.ColumnCount; column++)
             table.Columns[column].CreateUniqueName();
