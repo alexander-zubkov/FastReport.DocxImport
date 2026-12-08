@@ -6,8 +6,8 @@
 
 - Windows и .NET SDK с поддержкой C# 10. Для `net462` нужны .NET Framework 4.6.2 и его reference assemblies (Developer Pack или NuGet-пакет reference assemblies); для `net6.0-windows` — Windows Desktop Runtime 6.
 - Для открытия `FastReport.DocxImport.slnx` используйте актуальный .NET SDK и версию Visual Studio с поддержкой формата `.slnx`; в более старой Visual Studio открывайте отдельные `.csproj`.
-- Лицензионный `FastReport.Net` **2025.2.5**, доступный через настроенный NuGet-источник или локальный кеш. Другие редакции FastReport не проверялись.
-- `DocumentFormat.OpenXml` **3.0.2**: используется тестами; в сборке FastReport для .NET 6 эта зависимость также нужна встроенному DOCX-плагину при создании дизайнера. Сам импортёр читает XML средствами .NET.
+- Лицензионный `FastReport.Net`, доступный через настроенный NuGet-источник или локальный кеш.
+- `DocumentFormat.OpenXml` **3.5.1**: используется тестами; в сборке FastReport для .NET 6 эта зависимость также нужна встроенному DOCX-плагину при создании дизайнера. Сам импортёр читает XML средствами .NET.
 
 ```powershell
 dotnet build .\FastReport.DocxImport.slnx -c Release
@@ -20,9 +20,9 @@ dotnet run --project .\FastReport.DocxImport.Tests\FastReport.DocxImport.Tests.c
 
 ## Подключение DLL в дизайнере
 
-Для дизайнера на .NET Framework 4.6.2 выберите в настройках плагинов файл `FastReport.DocxImport\bin\Release\net462\FastReport.DocxImport.dll`, затем полностью перезапустите приложение. При старте FastReport вызывает `DocxAssemblyInitializer`, который регистрирует импортёр. Фильтр окна «Открыть» берётся из ресурса FastReport `FileFilters,DocxFile`, чтобы использовать ту же локализацию, что и сам дизайнер; часть после `|` — служебная маска файла. В проверенной поставке FastReport 2025.2.5 ресурс содержит `MS Word document (*.docx)|*.docx`; для `ru-RU` установленная сборка также возвращает этот английский текст, поскольку русскоязычный ресурс `DocxFile` в ней отсутствует.
+Для дизайнера на .NET Framework 4.6.2 выберите в настройках плагинов файл `FastReport.DocxImport\bin\Release\net462\FastReport.DocxImport.dll`, затем полностью перезапустите приложение. При старте FastReport вызывает `DocxAssemblyInitializer`, который регистрирует импортёр. Фильтр окна «Открыть» берётся из ресурса FastReport `FileFilters,DocxFile`, чтобы использовать ту же локализацию, что и сам дизайнер; часть после `|` — служебная маска файла. В проверенной поставке FastReport ресурс содержит `MS Word document (*.docx)|*.docx`; для `ru-RU` установленная сборка также возвращает этот английский текст, поскольку русскоязычный ресурс `DocxFile` в ней отсутствует.
 
-Дизайнер должен использовать FastReport .NET 2025.2.5. Оставьте DLL в доступном месте: список плагинов хранит путь к файлу, а не обязательно копирует его. Если в настройках уже указан этот путь, после замены DLL и полного перезапуска повторно добавлять его не требуется. Загрузка через конфигурацию и наличие пункта в диалоге проверены на независимом приложении с дизайнером FastReport 2025.2.5 и .NET Framework 4.6.2; выбор файла через диалог не подтверждён, поведение другого приложения или его настроек может отличаться.
+Оставьте DLL в доступном месте: список плагинов хранит путь к файлу, а не обязательно копирует его. Если в настройках уже указан этот путь, после замены DLL и полного перезапуска повторно добавлять его не требуется. Загрузка через конфигурацию и наличие пункта в диалоге проверены на независимом приложении с дизайнером FastReport и .NET Framework 4.6.2; выбор файла через диалог не подтверждён, поведение другого приложения или его настроек может отличаться.
 
 ## Подключение в собственном приложении
 
@@ -34,7 +34,7 @@ using FastReport.DocxImport;
 DocxAssemblyInitializer.Register();
 ```
 
-`Register()` и автоматическая регистрация через конфигурацию совместимы: повторный вызов не добавляет тип дважды. `DesignerPlugins.Add(Type)`, конструктор плагина с `Designer`, а также `LoadReport(Report, Stream)` и `LoadReport(Report, string)` подтверждены API пакета 2025.2.5. В зависимости от сборки FastReport и конфигурации может присутствовать встроенный DOCX-плагин с таким же расширением и второй DOCX-фильтр. В .NET 6 `designer.cmdOpen.LoadFile(...)` не направил DOCX в наш плагин. Не полагайтесь на этот метод для импорта DOCX.
+`Register()` и автоматическая регистрация через конфигурацию совместимы: повторный вызов не добавляет тип дважды. `DesignerPlugins.Add(Type)`, конструктор плагина с `Designer`, а также `LoadReport(Report, Stream)` и `LoadReport(Report, string)` подтверждены API пакета FastReport. В зависимости от сборки FastReport и конфигурации может присутствовать встроенный DOCX-плагин с таким же расширением и второй DOCX-фильтр. В .NET 6 `designer.cmdOpen.LoadFile(...)` не направил DOCX в наш плагин. Не полагайтесь на этот метод для импорта DOCX.
 
 Для предсказуемого импорта добавьте собственную команду в интерфейс приложения и вызовите:
 
@@ -60,7 +60,7 @@ DocxDesignerImporter.Open(designer, fileName);
 - Списки читаются из `numbering.xml`: поддерживаются нумерация decimal/decimalZero, буквенные и римские уровни, а также маркеры. Для нестандартных символных шрифтов маркера возможно упрощение; сложные переопределения стилей/уровней могут отличаться от Word.
 - Текст простого поля переносится в поток как `TextObject`; для распознанных DrawingML/VML текстовых рамок сохраняется контур, но точная позиция и заливка не сохраняются. Другие фигуры, сноски, формулы, колонки и сложная вёрстка не переносятся. Разрывы страниц Word не воспроизводятся как разрывы страниц отчёта; разбиение выполняет FastReport. Вложенное содержимое, не относящееся к поддерживаемым элементам, может быть пропущено.
 - Используется одна страница FastReport с размерами и полями первого раздела DOCX (или значениями FastReport по умолчанию, если их нет), один растущий/разбиваемый `DataBand` без привязки к источнику данных, обычные `TextObject` для непустых абзацев, `TableObject` для таблиц и `PictureObject` для поддерживаемых встроенных изображений. Бэнд не требует набора данных и выводит импортированное содержимое один раз. Пустые абзацы сохраняют вертикальный шаг без добавления пустого объекта; интервалы абзацев до/после и пустых строк учитываются. Расположение и переносы не совпадают с Word. Результаты разных экспортов FastReport могут различаться.
-- При `HtmlParagraph` текстовые фрагменты экранируются, а вычисление выражений FastReport отключено, поэтому текст вроде `[Date]` остаётся текстом. `HtmlParagraph` проверялся по документации 2025.2.5 и фактическому PDF-выводу; он экспериментальный и не эквивалентен браузерному HTML.
+- При `HtmlParagraph` текстовые фрагменты экранируются, а вычисление выражений FastReport отключено, поэтому текст вроде `[Date]` остаётся текстом. `HtmlParagraph` проверялся по документации FastReport и фактическому PDF-выводу; он экспериментальный и не эквивалентен браузерному HTML.
 - Принимается обычный DOCX с transitional WordprocessingML; зашифрованные файлы и строгий формат OOXML не поддерживаются. `word/document.xml` ограничен 32 МиБ; DTD запрещены. Документам из недоверенных источников всё равно необходимы ограничения размера входного файла и ресурсов на уровне приложения.
 
-Источники API: [ImportPlugin](https://www.fast-report.com/public_download/docs/FRNet/online/en/api/FastReport.Design.ImportPlugin.html), [DesignerPlugins](https://www.fast-report.com/public_download/docs/FRNet/online/en/api/FastReport.Design.DesignerPlugins.html), [TextObject](https://www.fast-report.com/public_download/docs/FRNet/online/en/api/FastReport.TextObject.html), [TableObject](https://www.fast-report.com/public_download/docs/FRNet/online/en/api/FastReport.Table.TableObject.html). Для версии 2025.2.5 также использована XML-документация, поставляемая вместе с пакетом.
+Источники API: [ImportPlugin](https://www.fast-report.com/public_download/docs/FRNet/online/en/api/FastReport.Design.ImportPlugin.html), [DesignerPlugins](https://www.fast-report.com/public_download/docs/FRNet/online/en/api/FastReport.Design.DesignerPlugins.html), [TextObject](https://www.fast-report.com/public_download/docs/FRNet/online/en/api/FastReport.TextObject.html), [TableObject](https://www.fast-report.com/public_download/docs/FRNet/online/en/api/FastReport.Table.TableObject.html). Также использована XML-документация, поставляемая вместе с пакетом.
