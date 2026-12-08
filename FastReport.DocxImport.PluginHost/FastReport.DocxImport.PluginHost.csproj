@@ -5,6 +5,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\FastReport.DocxImport.Tests\OpenDialogProbe.cs" Link="OpenDialogProbe.cs" />
-    <PackageReference Include="FastReport.Net" Version="[2025.2.5]" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="FastReport.Net.Demo" Version="2027.1.0" />
   </ItemGroup>
 </Project>
