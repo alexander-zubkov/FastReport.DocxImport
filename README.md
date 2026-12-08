@@ -6,7 +6,7 @@
 
 - Windows и .NET SDK с поддержкой C# 10. Для `net462` нужны .NET Framework 4.6.2 и его reference assemblies (Developer Pack или NuGet-пакет reference assemblies); для `net6.0-windows` — Windows Desktop Runtime 6.
 - Для открытия `FastReport.DocxImport.slnx` используйте актуальный .NET SDK и версию Visual Studio с поддержкой формата `.slnx`; в более старой Visual Studio открывайте отдельные `.csproj`.
-- Лицензионный `FastReport.Net`, доступный через настроенный NuGet-источник или локальный кеш.
+- По умолчанию используется `FastReport.Net.Demo`. Для лицензионной сборки нужен `FastReport.Net`, доступный через настроенный NuGet-источник или локальный кеш.
 - `DocumentFormat.OpenXml` **3.5.1**: используется тестами; в сборке FastReport для .NET 6 эта зависимость также нужна встроенному DOCX-плагину при создании дизайнера. Сам импортёр читает XML средствами .NET.
 
 ```powershell
@@ -14,6 +14,8 @@ dotnet build .\FastReport.DocxImport.slnx -c Release
 dotnet run --project .\FastReport.DocxImport.Tests\FastReport.DocxImport.Tests.csproj -c Release -f net462
 dotnet run --project .\FastReport.DocxImport.Tests\FastReport.DocxImport.Tests.csproj -c Release -f net6.0-windows
 ```
+
+Пакет и его версия задаются свойствами `FastReportPackage` и `FastReportVersion` в `Directory.Build.props` или через `-p:FastReportPackage=... -p:FastReportVersion=...` при сборке. Версия DLL автоматически соответствует версии пакета: к трёхкомпонентной версии добавляется `.0`, четырёхкомпонентная сохраняется.
 
 Для теста извлечения текста из PDF нужен `pdftotext` в `PATH`. Не добавляйте учётные данные к источнику пакетов в проект.
 Тесты создают WinForms-дизайнер в STA-потоке и настроены передавать необработанные исключения вызывающему процессу, а не показывать диалог ошибки WinForms. В приложении также создавайте и используйте дизайнер в STA-потоке пользовательского интерфейса (например, с `[STAThread]` на `Main`).

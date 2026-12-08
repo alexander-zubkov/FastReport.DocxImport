@@ -5,12 +5,17 @@
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <FastReportPackage Condition="'$(FastReportPackage)' == ''">FastReport.Net.Demo</FastReportPackage>
+    <FastReportVersion Condition="'$(FastReportVersion)' == ''">2027.1.0</FastReportVersion>
   </PropertyGroup>
   <PropertyGroup Condition="'$(MSBuildProjectName)' == 'FastReport.DocxImport'">
-    <Version>2025.2.5.0</Version>
-    <PackageVersion>2025.2.5.0</PackageVersion>
-    <AssemblyVersion>2025.2.5.0</AssemblyVersion>
-    <FileVersion>2025.2.5.0</FileVersion>
-    <InformationalVersion>2025.2.5.0</InformationalVersion>
+    <FastReportAssemblyVersion>$(FastReportVersion)</FastReportAssemblyVersion>
+    <FastReportAssemblyVersion Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(FastReportVersion)', '^\d+\.\d+\.\d+$'))">$(FastReportVersion).0</FastReportAssemblyVersion>
+    <Version>$(FastReportAssemblyVersion)</Version>
+    <PackageVersion>$(FastReportAssemblyVersion)</PackageVersion>
+    <AssemblyVersion>$(FastReportAssemblyVersion)</AssemblyVersion>
+    <FileVersion>$(FastReportAssemblyVersion)</FileVersion>
+    <InformationalVersion>$(FastReportAssemblyVersion)</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 </Project>
