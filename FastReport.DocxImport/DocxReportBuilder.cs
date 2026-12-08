@@ -260,7 +260,10 @@ internal static class DocxReportBuilder
             ? availableUnits
             : Math.Min(availableUnits, Math.Max(columns.Length, (int)Math.Ceiling(total / GridStep - 0.00001d)));
         if (targetUnits < columns.Length)
-            throw new InvalidDataException("DOCX table has more columns than fit on the FastReport 0.25 cm grid.");
+        {
+            System.Diagnostics.Trace.TraceWarning("DOCX table exceeds the page width to preserve the 0.25 cm grid.");
+            targetUnits = columns.Length;
+        }
 
         var weights = total > 0 ? columns : Enumerable.Repeat(1f, columns.Length).ToArray();
         var weightTotal = weights.Sum();
@@ -415,9 +418,7 @@ internal static class DocxReportBuilder
 
         void AddLine(DocxBorderSide? side, BorderLine line, BorderLines flag)
         {
-            if (side == null)
-                side = new DocxBorderSide { Enabled = true, Width = 0.5f, Color = Color.Black };
-            if (!side.Enabled) return;
+            if (side == null || !side.Enabled) return;
             line.Color = side.Color;
             line.Width = side.Width;
             line.Style = LineStyle.Solid;

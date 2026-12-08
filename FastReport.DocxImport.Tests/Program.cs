@@ -201,9 +201,9 @@ internal static class Program
             "Unsafe expression or forbidden HtmlTags renderer settings.");
         Check(text.Height + 0.1f >= text.CalcHeight(),
             "The paragraph object is shorter than its measured content.");
-        Check(simpleTable[0, 0].Border.Lines != BorderLines.None &&
-              simpleTable[1, 0].Border.Lines != BorderLines.None,
-            "Table cells must have visible borders.");
+        Check(simpleTable[0, 0].Border.Lines == BorderLines.None &&
+              simpleTable[1, 0].Border.Lines == BorderLines.None,
+            "Table cells without specified borders must not gain visible borders.");
         Check(report.Prepare(), "Report preparation failed.");
         var rendered = ExportText(report);
         Console.WriteLine("PDF text: " + rendered);
@@ -488,7 +488,7 @@ internal static class Program
             "Wrapped merged-cell content was clipped during report preparation.");
 
         var tableImageDoc = "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">" +
-            "<w:body><w:tbl><w:tr><w:tc><w:p><w:r>" + imageDrawing.Replace("IMAGE_REL", "rImage") +
+            "<w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t>cell text</w:t>" + imageDrawing.Replace("IMAGE_REL", "rImage") +
             "</w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>";
         using var tableImagePackage = Package(
             ("word/document.xml", Utf8(tableImageDoc)),
@@ -497,16 +497,117 @@ internal static class Program
                 "<Relationship Id=\"rImage\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/main.png\"/>" +
                 "</Relationships>")),
             ("word/media/main.png", imageBytes));
+        using var tableImageReport = new Report();
+        plugin.LoadReport(tableImageReport, tableImagePackage);
+        Check(tableImageReport.AllObjects.OfType<TableObject>().Single()[0, 0].Text == "cell text" &&
+              !tableImageReport.AllObjects.OfType<PictureObject>().Any(),
+            "Table image should be skipped without losing cell text.");
+
+        using var fieldDoc = Document(
+            "<w:p><w:r><w:rPr><w:sz w:val=\"28\"/><w:b/></w:rPr><w:t xml:space=\"preserve\"> </w:t></w:r>" +
+            "<w:fldSimple w:instr=\" page \\* MERGEFORMAT \"><w:r><w:rPr><w:sz w:val=\"28\"/><w:b/></w:rPr><w:t>1</w:t></w:r></w:fldSimple></w:p>" +
+            "<w:p><w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText> NUMPAGES \\* Arabic </w:instrText></w:r>" +
+            "<w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:rPr><w:sz w:val=\"32\"/><w:i/></w:rPr><w:t>2</w:t></w:r>" +
+            "<w:r><w:fldChar w:fldCharType=\"end\"/></w:r></w:p>" +
+            "<w:p><w:r><w:rPr><w:sz w:val=\"24\"/><w:u w:val=\"single\"/></w:rPr><w:fldChar w:fldCharType=\"begin\"/></w:r>" +
+            "<w:r><w:instrText>PAGE \\* MERGEFORMAT</w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r></w:p>");
+        using var fieldReport = new Report();
+        plugin.LoadReport(fieldReport, fieldDoc);
+        var fieldTexts = fieldReport.AllObjects.OfType<DataBand>().Single().Objects.OfType<TextObject>().ToArray();
+        Check(fieldTexts.Length == 3 && fieldTexts[0].Text.Trim() == "[Page#]" &&
+              fieldTexts[0].AllowExpressions && fieldTexts[0].TextRenderType == TextRenderType.Default &&
+              Math.Abs(fieldTexts[0].Font.Size - 14) < 0.1f && fieldTexts[0].Font.Bold &&
+              fieldTexts[1].Text == "[TotalPages]" && fieldTexts[1].AllowExpressions &&
+              Math.Abs(fieldTexts[1].Font.Size - 16) < 0.1f && fieldTexts[1].Font.Italic &&
+              fieldTexts[2].Text == "[Page#]" && Math.Abs(fieldTexts[2].Font.Size - 12) < 0.1f &&
+              fieldTexts[2].Font.Underline && fieldReport.DoublePass,
+            "Fields with switches must preserve dynamic expressions and result or begin-run formatting.");
+
+        var borderStyles = "<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">" +
+            "<w:style w:type=\"table\" w:default=\"1\" w:styleId=\"Normal\"/>" +
+            "<w:style w:type=\"table\" w:styleId=\"Base\"><w:tblPr><w:tblBorders>" +
+            "<w:top w:val=\"single\"/><w:bottom w:val=\"single\"/><w:left w:val=\"single\"/><w:right w:val=\"single\"/>" +
+            "<w:insideH w:val=\"single\"/><w:insideV w:val=\"single\"/></w:tblBorders></w:tblPr></w:style>" +
+            "<w:style w:type=\"table\" w:styleId=\"Grid\"><w:basedOn w:val=\"Base\"/><w:tcPr><w:tcBorders><w:top w:val=\"none\"/></w:tcBorders></w:tcPr></w:style></w:styles>";
+        using var bordersDoc = StyledDocument(
+            "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>none</w:t></w:r></w:p></w:tc></w:tr></w:tbl>" +
+            "<w:tbl><w:tblPr><w:tblStyle w:val=\"Grid\"/></w:tblPr><w:tr><w:tc><w:p><w:r><w:t>grid</w:t></w:r></w:p></w:tc></w:tr></w:tbl>" +
+            "<w:tbl><w:tblPr><w:tblBorders><w:top w:val=\"single\"/></w:tblBorders></w:tblPr><w:tr><w:tc><w:p><w:r><w:t>explicit</w:t></w:r></w:p></w:tc></w:tr></w:tbl>",
+            borderStyles, "<a:theme xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"/>");
+        using var bordersReport = new Report();
+        plugin.LoadReport(bordersReport, bordersDoc);
+        var borderTables = bordersReport.AllObjects.OfType<TableObject>().ToArray();
+        Check(borderTables.Length == 3 && borderTables[0][0, 0].Border.Lines == BorderLines.None &&
+              borderTables[1][0, 0].Border.Lines == (BorderLines.Bottom | BorderLines.Left | BorderLines.Right) &&
+              borderTables[2][0, 0].Border.Lines == BorderLines.Top,
+            "Table borders must inherit styles, honor cell overrides and default to no lines.");
+
+        static string NumberedItem(int numberId, string text) =>
+            "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"" + numberId +
+            "\"/></w:numPr></w:pPr><w:r><w:t>" + text + "</w:t></w:r></w:p>";
+        var numberingRegression = "<w:numbering xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">" +
+            "<w:abstractNum w:abstractNumId=\"0\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"%1.\"/></w:lvl></w:abstractNum>" +
+            "<w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num><w:num w:numId=\"2\"><w:abstractNumId w:val=\"0\"/></w:num>" +
+            "<w:num w:numId=\"3\"><w:abstractNumId w:val=\"0\"/><w:lvlOverride w:ilvl=\"0\"><w:startOverride w:val=\"7\"/></w:lvlOverride></w:num>" +
+            "<w:num w:numId=\"4\"><w:abstractNumId w:val=\"0\"/><w:lvlOverride w:ilvl=\"0\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"3\"/><w:numFmt w:val=\"upperLetter\"/><w:lvlText w:val=\"%1)\"/></w:lvl></w:lvlOverride></w:num></w:numbering>";
+        using var numberedDoc = Package(
+            ("word/document.xml", Utf8("<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>" +
+                NumberedItem(1, "one") + NumberedItem(2, "two") + NumberedItem(3, "three") +
+                NumberedItem(3, "four") + NumberedItem(1, "five") + NumberedItem(4, "six") + "</w:body></w:document>")),
+            ("word/numbering.xml", Utf8(numberingRegression)));
+        using var numberedReport = new Report();
+        plugin.LoadReport(numberedReport, numberedDoc);
+        var numberedTexts = numberedReport.AllObjects.OfType<DataBand>().Single().Objects.OfType<TextObject>().Select(item => item.Text).ToArray();
+        Check(numberedTexts.SequenceEqual(new[] { "1.\tone", "2.\ttwo", "7.\tthree", "8.\tfour", "9.\tfive", "C)\tsix" }),
+            "Numbering must continue by abstract list and apply instance overrides on first use.");
+
+        var skippedImagesXml = "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><w:body><w:p><w:r><w:t>kept</w:t>" +
+            imageDrawing.Replace("r:embed=\"IMAGE_REL\"", "r:link=\"external\"") +
+            imageDrawing.Replace("IMAGE_REL", "missing") + imageDrawing.Replace("IMAGE_REL", "missingPart") +
+            imageDrawing.Replace("IMAGE_REL", "invalid") + "</w:r></w:p></w:body></w:document>";
+        var skippedRelations = "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
+            "<Relationship Id=\"external\" TargetMode=\"External\" Target=\"https://example.invalid/a.png\"/>" +
+            "<Relationship Id=\"missingPart\" Target=\"media/missing.png\"/><Relationship Id=\"invalid\" Target=\"media/invalid.png\"/></Relationships>";
+        using var skippedImagesDoc = Package(("word/document.xml", Utf8(skippedImagesXml)),
+            ("word/_rels/document.xml.rels", Utf8(skippedRelations)), ("word/media/invalid.png", Utf8("not an image")));
+        using var skippedImagesReport = new Report();
+        plugin.LoadReport(skippedImagesReport, skippedImagesDoc);
+        Check(skippedImagesReport.AllObjects.OfType<TextObject>().Any(item => item.Text == "kept") &&
+              !skippedImagesReport.AllObjects.OfType<PictureObject>().Any(), "Invalid images must not abort import.");
+        using var escapeDoc = Package(("word/document.xml", Utf8(skippedImagesXml)),
+            ("word/_rels/document.xml.rels", Utf8("<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"x\" Target=\"../../escape.png\"/></Relationships>")));
         try
         {
-            using var unsupportedImageReport = new Report();
-            plugin.LoadReport(unsupportedImageReport, tableImagePackage);
-            throw new Exception("Image in a DOCX table cell was silently discarded.");
+            using var escapeReport = new Report();
+            plugin.LoadReport(escapeReport, escapeDoc);
+            throw new Exception("Escaping package relationship was accepted.");
         }
-        catch (NotSupportedException exception)
+        catch (InvalidDataException exception)
         {
-            Check(exception.Message.Contains("table cells"), "Unsupported table image error was not descriptive.");
+            Check(exception.Message.Contains("escapes package root"), "Unexpected relationship error.");
         }
+        using var oversizedImageDoc = Package(("word/document.xml", Utf8(skippedImagesXml)),
+            ("word/_rels/document.xml.rels", Utf8(skippedRelations)),
+            ("word/media/invalid.png", new byte[16 * 1024 * 1024 + 1]));
+        try
+        {
+            using var oversizedReport = new Report();
+            plugin.LoadReport(oversizedReport, oversizedImageDoc);
+            throw new Exception("Oversized image was accepted.");
+        }
+        catch (InvalidDataException exception)
+        {
+            Check(exception.Message.Contains("16 MiB"), "Image size limit must remain a hard error.");
+        }
+        using var wideDoc = Document("<w:tbl><w:tr>" +
+            string.Concat(Enumerable.Repeat("<w:tc><w:p><w:r><w:t>x</w:t></w:r></w:p></w:tc>", 100)) +
+            "</w:tr></w:tbl>");
+        using var wideReport = new Report();
+        plugin.LoadReport(wideReport, wideDoc);
+        var wideTable = wideReport.AllObjects.OfType<TableObject>().Single();
+        Check(wideTable.ColumnCount == 100 && wideTable.Width > wideReport.AllObjects.OfType<DataBand>().Single().Width &&
+              Enumerable.Range(0, wideTable.ColumnCount).All(index => wideTable.Columns[index].Width >= geometryGrid - 0.001f),
+            "Wide tables must import all columns while preserving the grid.");
 
         const string oneCellTable =
             "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>";
@@ -657,7 +758,8 @@ internal static class Program
             var fixturePage = (ReportPage)fixtureReport.Pages[0];
             var isInventoryTemplate = fixturePage.Landscape && fixturePage.PageFooter != null;
             using var sourcePackage = WordprocessingDocument.Open(fixture, false);
-            var sourceBody = sourcePackage.MainDocumentPart!.Document.Body!;
+            var sourceBody = sourcePackage.MainDocumentPart?.Document?.Body ??
+                throw new InvalidDataException("Fixture has no document body.");
             var section = sourceBody.Elements<W.SectionProperties>().LastOrDefault() ??
                 sourceBody.Descendants<W.SectionProperties>().LastOrDefault();
             var pageSize = section?.GetFirstChild<W.PageSize>();

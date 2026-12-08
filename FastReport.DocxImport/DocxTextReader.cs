@@ -398,7 +398,8 @@ internal static class DocxTextReader
         }
         ResolveDynamicFields(runs);
         var inlineFormatting = RequiresHtmlParagraph(runs);
-        var baseRun = runs.FirstOrDefault(run => run.Text.Length > 0);
+        var baseRun = runs.FirstOrDefault(run => !string.IsNullOrWhiteSpace(run.Text)) ??
+            runs.FirstOrDefault(run => run.Text.Length > 0);
         var paragraphBorders = ReadBorders(formatting.GetParagraphProperties(formattingParagraph)
             .Select(properties => properties.Element(W + "pBdr"))
             .LastOrDefault(properties => properties != null));
@@ -454,7 +455,7 @@ internal static class DocxTextReader
                 ReadRun(element, paragraph ?? parent, formatting, emittedTextBoxes, output, fieldState);
             }
             else if (element.Name == W + "fldSimple")
-                output.Add(ReadSimpleField(element));
+                output.Add(ReadSimpleField(element, formatting));
             else if (element.Name == W + "hyperlink" || element.Name == W + "ins" ||
                      element.Name == W + "sdtContent" || element.Name == W + "sdt" ||
                      element.Name == W + "smartTag")
@@ -465,21 +466,28 @@ internal static class DocxTextReader
         return output;
     }
 
-    private static DocxInlineRun ReadSimpleField(XElement field)
+    private static string? GetDynamicFieldText(string instruction)
     {
-        var instruction = ((string?)field.Attribute(W + "instr") ?? "").Trim();
-        var dynamicText = instruction.ToUpperInvariant() switch
+        var token = instruction.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+            .FirstOrDefault();
+        return token?.ToUpperInvariant() switch
         {
             "PAGE" => "[Page#]",
             "NUMPAGES" => "[TotalPages]",
             _ => null
         };
-        return new DocxInlineRun
-        {
-            Text = dynamicText ?? string.Concat(field.Descendants(W + "t").Select(text => text.Value)),
-            CachedFieldText = string.Concat(field.Descendants(W + "t").Select(text => text.Value)),
-            DynamicField = dynamicText != null
-        };
+    }
+
+    private static DocxInlineRun ReadSimpleField(XElement field, DocxFormatting formatting)
+    {
+        var dynamicText = GetDynamicFieldText((string?)field.Attribute(W + "instr") ?? "");
+        var cachedText = string.Concat(field.Descendants(W + "t").Select(text => text.Value));
+        var paragraph = field.Ancestors(W + "p").First();
+        var resultRun = field.Descendants(W + "r").FirstOrDefault(HasInlineContent);
+        var result = CreateFormattedRun(formatting.ResolveRun(paragraph, resultRun), dynamicText ?? cachedText);
+        result.CachedFieldText = cachedText;
+        result.DynamicField = dynamicText != null;
+        return result;
     }
 
     private static void ResolveDynamicFields(List<DocxInlineRun> runs)
@@ -506,6 +514,8 @@ internal static class DocxTextReader
         public bool InResult { get; set; }
         public StringBuilder Instruction { get; } = new();
         public StringBuilder CachedResult { get; } = new();
+        public XElement? BeginRun { get; set; }
+        public XElement? ResultRun { get; set; }
     }
 
     private static XElement? FindTextBoxParagraph(XElement paragraph) =>
@@ -548,7 +558,7 @@ internal static class DocxTextReader
         {
             ColumnWidths = grid,
             Indent = ParseTwips((string?)properties?.Element(W + "tblInd")?.Attribute(W + "w")) * PixelsPerTwip,
-            Borders = ReadBorders(properties?.Element(W + "tblBorders"))
+            Borders = formatting.ResolveTableBorders(table, false)
         };
 
         var activeMerges = new Dictionary<(int Start, int Span), DocxTableCell>();
@@ -579,10 +589,10 @@ internal static class DocxTextReader
                     .Select(paragraph => ReadParagraph(paragraph, formatting))
                     .ToArray();
                 if (parsedCellParagraphs.SelectMany(paragraph => paragraph.Runs).Any(run => run.ImageData != null))
-                    throw new NotSupportedException("Images inside DOCX table cells are not supported; move the image outside the table.");
+                    System.Diagnostics.Trace.TraceWarning("DOCX image inside a table cell was skipped.");
                 var cellParagraphs = parsedCellParagraphs.Where(paragraph => paragraph.Text.Length > 0).ToArray();
                 var runs = JoinParagraphRuns(cellParagraphs);
-                var cellBorders = ReadBorders(cellProperties?.Element(W + "tcBorders"));
+                var cellBorders = formatting.ResolveTableBorders(table, true, cellProperties);
                 var cellParagraph = cellParagraphs.FirstOrDefault();
 
                 if (merge != null && mergeValue != "restart" && activeMerges.TryGetValue(key, out var origin))
@@ -666,6 +676,16 @@ internal static class DocxTextReader
             InsideH = ReadBorder(element?.Element(W + "insideH")),
             InsideV = ReadBorder(element?.Element(W + "insideV"))
         };
+    }
+
+    private static void MergeBorders(DocxTableBorders target, DocxTableBorders source)
+    {
+        target.Top = source.Top ?? target.Top;
+        target.Bottom = source.Bottom ?? target.Bottom;
+        target.Left = source.Left ?? target.Left;
+        target.Right = source.Right ?? target.Right;
+        target.InsideH = source.InsideH ?? target.InsideH;
+        target.InsideV = source.InsideV ?? target.InsideV;
     }
 
     private static DocxTableBorders? ReadTextBoxBorders(XElement paragraph)
@@ -787,7 +807,9 @@ internal static class DocxTextReader
 
     private static bool RequiresHtmlParagraph(IReadOnlyList<DocxInlineRun> runs)
     {
-        var content = runs.Where(run => run.Text.Length > 0).ToArray();
+        var hasDynamicField = runs.Any(run => run.DynamicField);
+        var content = runs.Where(run => run.Text.Length > 0 &&
+            (!hasDynamicField || !string.IsNullOrWhiteSpace(run.Text))).ToArray();
         if (content.Any(run => run.VerticalAlignment == "superscript" || run.VerticalAlignment == "subscript"))
             return true;
         if (content.Length < 2) return false;
@@ -842,6 +864,8 @@ internal static class DocxTextReader
                     AppendRunText(text, run, paragraph, formatting, output);
                     fieldState.Instruction.Clear();
                     fieldState.CachedResult.Clear();
+                    fieldState.BeginRun = run;
+                    fieldState.ResultRun = null;
                     fieldState.InInstruction = true;
                     fieldState.InResult = false;
                 }
@@ -855,19 +879,17 @@ internal static class DocxTextReader
                     fieldState.InInstruction = false;
                     fieldState.InResult = false;
                     AppendRunText(text, run, paragraph, formatting, output);
-                    var instruction = fieldState.Instruction.ToString().Trim();
-                    var dynamicText = instruction.Equals("PAGE", StringComparison.OrdinalIgnoreCase)
-                        ? "[Page#]"
-                        : instruction.Equals("NUMPAGES", StringComparison.OrdinalIgnoreCase)
-                            ? "[TotalPages]" : null;
-                    output.Add(new DocxInlineRun
-                    {
-                        Text = dynamicText ?? fieldState.CachedResult.ToString(),
-                        DynamicField = dynamicText != null,
-                        CachedFieldText = fieldState.CachedResult.ToString()
-                    });
+                    var dynamicText = GetDynamicFieldText(fieldState.Instruction.ToString());
+                    var fieldRun = CreateFormattedRun(
+                        formatting.ResolveRun(paragraph, fieldState.ResultRun ?? fieldState.BeginRun),
+                        dynamicText ?? fieldState.CachedResult.ToString());
+                    fieldRun.DynamicField = dynamicText != null;
+                    fieldRun.CachedFieldText = fieldState.CachedResult.ToString();
+                    output.Add(fieldRun);
                     fieldState.Instruction.Clear();
                     fieldState.CachedResult.Clear();
+                    fieldState.BeginRun = null;
+                    fieldState.ResultRun = null;
                 }
             }
             else if (element.Name == W + "instrText" && fieldState.InInstruction)
@@ -875,7 +897,11 @@ internal static class DocxTextReader
             else if (element.Name == W + "t")
             {
                 if (fieldState.InInstruction) continue;
-                if (fieldState.InResult) fieldState.CachedResult.Append(element.Value);
+                if (fieldState.InResult)
+                {
+                    fieldState.ResultRun ??= run;
+                    fieldState.CachedResult.Append(element.Value);
+                }
                 else text.Append(element.Value);
             }
             else if (element.Name == W + "tab") text.Append('\t');
@@ -901,10 +927,14 @@ internal static class DocxTextReader
         StringBuilder text, XElement run, XElement paragraph, DocxFormatting formatting, List<DocxInlineRun> output)
     {
         if (text.Length == 0) return;
-        var properties = formatting.ResolveRun(paragraph, run);
-        output.Add(new DocxInlineRun
+        output.Add(CreateFormattedRun(formatting.ResolveRun(paragraph, run), text.ToString()));
+        text.Clear();
+    }
+
+    private static DocxInlineRun CreateFormattedRun(ResolvedRun properties, string text) =>
+        new DocxInlineRun
         {
-            Text = text.ToString(),
+            Text = text,
             FontName = properties.FontName,
             FontSize = properties.FontSize,
             Bold = properties.Bold,
@@ -912,9 +942,7 @@ internal static class DocxTextReader
             Underline = properties.Underline,
             Strike = properties.Strike,
             VerticalAlignment = properties.VerticalAlignment
-        });
-        text.Clear();
-    }
+        };
 
     private static bool HasInlineContent(XElement run)
     {
@@ -937,7 +965,9 @@ internal static class DocxTextReader
         private readonly Dictionary<int, int> _abstractIds = new();
         private readonly Dictionary<(int AbstractId, int Level), NumberLevel> _levels = new();
         private readonly Dictionary<(int NumberId, int Level), int> _startOverrides = new();
+        private readonly Dictionary<(int NumberId, int Level), NumberLevel> _levelOverrides = new();
         private readonly Dictionary<int, int[]> _counters = new();
+        private readonly HashSet<(int NumberId, int Level)> _appliedOverrides = new();
 
         public static DocxNumbering Read(XElement? root)
         {
@@ -949,15 +979,7 @@ internal static class DocxTextReader
                 foreach (var level in abstractNumber.Elements(W + "lvl"))
                 {
                     var index = ParseInt((string?)level.Attribute(W + "ilvl"));
-                    var properties = level.Element(W + "pPr");
-                    result._levels[(abstractId, index)] = new NumberLevel
-                    {
-                        Format = (string?)level.Element(W + "numFmt")?.Attribute(W + "val") ?? "decimal",
-                        Pattern = (string?)level.Element(W + "lvlText")?.Attribute(W + "val") ?? "%1.",
-                        Start = Math.Max(1, ParseInt((string?)level.Element(W + "start")?.Attribute(W + "val"))),
-                        Indent = ParseTwips((string?)properties?.Element(W + "ind")?.Attribute(W + "left")) * PixelsPerTwip,
-                        Hanging = ParseTwips((string?)properties?.Element(W + "ind")?.Attribute(W + "hanging")) * PixelsPerTwip
-                    };
+                    result._levels[(abstractId, index)] = ReadLevel(level, null);
                 }
             }
             foreach (var number in root.Elements(W + "num"))
@@ -968,6 +990,13 @@ internal static class DocxTextReader
                 foreach (var overrideLevel in number.Elements(W + "lvlOverride"))
                 {
                     var level = ParseInt((string?)overrideLevel.Attribute(W + "ilvl"));
+                    if (overrideLevel.Element(W + "lvl") is { } levelDefinition)
+                    {
+                        result._levels.TryGetValue((abstractId, level), out var baseLevel);
+                        var resolved = ReadLevel(levelDefinition, baseLevel);
+                        result._levelOverrides[(numberId, level)] = resolved;
+                        result._startOverrides[(numberId, level)] = resolved.Start;
+                    }
                     if (overrideLevel.Element(W + "startOverride") is { } startOverride)
                         result._startOverrides[(numberId, level)] =
                             Math.Max(1, ParseInt((string?)startOverride.Attribute(W + "val")));
@@ -985,24 +1014,31 @@ internal static class DocxTextReader
             var numberId = ParseInt((string?)numberProperties.Element(W + "numId")?.Attribute(W + "val"));
             if (numberId == 0 || !_abstractIds.TryGetValue(numberId, out var abstractId)) return null;
             var levelIndex = Math.Max(0, Math.Min(8, ParseInt((string?)numberProperties.Element(W + "ilvl")?.Attribute(W + "val"))));
-            if (!_levels.TryGetValue((abstractId, levelIndex), out var level))
+            var level = GetLevel(numberId, abstractId, levelIndex);
+            if (level == null)
                 return levelIndex == 0 ? "\u2022" : null;
 
-            if (!_counters.TryGetValue(numberId, out var counters))
-                _counters[numberId] = counters = new int[9];
-            var start = _startOverrides.TryGetValue((numberId, levelIndex), out var startOverride)
-                ? startOverride : level.Start;
-            counters[levelIndex] = counters[levelIndex] == 0 ? start : counters[levelIndex] + 1;
+            if (!_counters.TryGetValue(abstractId, out var counters))
+                _counters[abstractId] = counters = new int[9];
+            var overrideKey = (numberId, levelIndex);
+            if (_startOverrides.TryGetValue(overrideKey, out var startOverride))
+            {
+                var firstUse = _appliedOverrides.Add(overrideKey);
+                counters[levelIndex] = firstUse || counters[levelIndex] == 0
+                    ? startOverride : counters[levelIndex] + 1;
+            }
+            else
+                counters[levelIndex] = counters[levelIndex] == 0 ? level.Start : counters[levelIndex] + 1;
             for (var index = levelIndex + 1; index < counters.Length; index++) counters[index] = 0;
 
             var marker = level.Pattern;
             for (var index = 0; index <= levelIndex; index++)
             {
                 var value = counters[index];
-                if (value == 0 && _levels.TryGetValue((abstractId, index), out var parentLevel))
+                var parentLevel = GetLevel(numberId, abstractId, index);
+                if (value == 0 && parentLevel != null)
                     value = parentLevel.Start;
-                var format = _levels.TryGetValue((abstractId, index), out var currentLevel)
-                    ? currentLevel.Format : level.Format;
+                var format = parentLevel?.Format ?? level.Format;
                 marker = marker.Replace("%" + (index + 1), FormatNumber(value, format));
             }
             return marker;
@@ -1017,8 +1053,28 @@ internal static class DocxTextReader
             var numberId = ParseInt((string?)numberProperties.Element(W + "numId")?.Attribute(W + "val"));
             if (!_abstractIds.TryGetValue(numberId, out var abstractId)) return 0;
             var levelIndex = Math.Max(0, Math.Min(8, ParseInt((string?)numberProperties.Element(W + "ilvl")?.Attribute(W + "val"))));
-            return _levels.TryGetValue((abstractId, levelIndex), out var level)
-                ? Math.Max(0, level.Indent - level.Hanging) : 0;
+            var level = GetLevel(numberId, abstractId, levelIndex);
+            return level != null ? Math.Max(0, level.Indent - level.Hanging) : 0;
+        }
+
+        private NumberLevel? GetLevel(int numberId, int abstractId, int level) =>
+            _levelOverrides.TryGetValue((numberId, level), out var overridden) ? overridden :
+            _levels.TryGetValue((abstractId, level), out var original) ? original : null;
+
+        private static NumberLevel ReadLevel(XElement level, NumberLevel? inherited)
+        {
+            var properties = level.Element(W + "pPr");
+            var start = (string?)level.Element(W + "start")?.Attribute(W + "val");
+            var left = (string?)properties?.Element(W + "ind")?.Attribute(W + "left");
+            var hanging = (string?)properties?.Element(W + "ind")?.Attribute(W + "hanging");
+            return new NumberLevel
+            {
+                Format = (string?)level.Element(W + "numFmt")?.Attribute(W + "val") ?? inherited?.Format ?? "decimal",
+                Pattern = (string?)level.Element(W + "lvlText")?.Attribute(W + "val") ?? inherited?.Pattern ?? "%1.",
+                Start = start == null ? inherited?.Start ?? 1 : Math.Max(1, ParseInt(start)),
+                Indent = left == null ? inherited?.Indent ?? 0 : ParseTwips(left) * PixelsPerTwip,
+                Hanging = hanging == null ? inherited?.Hanging ?? 0 : ParseTwips(hanging) * PixelsPerTwip
+            };
         }
 
         private static string FormatNumber(int value, string format) => format switch
@@ -1079,6 +1135,7 @@ internal static class DocxTextReader
         private readonly XElement? _defaultParagraphProperties;
         private readonly XElement? _defaultRunProperties;
         private readonly string? _defaultParagraphStyle;
+        private readonly string? _defaultTableStyle;
         private readonly ZipArchive _archive;
         private readonly Dictionary<string, string> _relationships;
         public DocxNumbering Numbering { get; }
@@ -1104,6 +1161,10 @@ internal static class DocxTextReader
                     .FirstOrDefault(style => (string?)style.Attribute(W + "type") == "paragraph" &&
                         IsTrue((string?)style.Attribute(W + "default")))
                     ?.Attribute(W + "styleId")?.Value;
+                _defaultTableStyle = styles.Elements(W + "style")
+                    .FirstOrDefault(style => (string?)style.Attribute(W + "type") == "table" &&
+                        IsTrue((string?)style.Attribute(W + "default")))
+                    ?.Attribute(W + "styleId")?.Value;
             }
 
             var scheme = theme?.Descendants(A + "fontScheme").FirstOrDefault();
@@ -1119,13 +1180,20 @@ internal static class DocxTextReader
             if (relationshipId == null)
             {
                 if (blip?.Attribute(R + "link") != null)
-                    throw new NotSupportedException("Externally linked DOCX images are not supported.");
+                    System.Diagnostics.Trace.TraceWarning("Externally linked DOCX image was skipped.");
                 return null;
             }
             if (!_relationships.TryGetValue(relationshipId, out var path))
-                throw new InvalidDataException($"DOCX image relationship '{relationshipId}' is missing or external.");
-            var entry = _archive.GetEntry(path)
-                ?? throw new InvalidDataException($"DOCX image relationship '{relationshipId}' points to missing part '{path}'.");
+            {
+                System.Diagnostics.Trace.TraceWarning($"DOCX image relationship '{relationshipId}' is missing or external; image skipped.");
+                return null;
+            }
+            var entry = _archive.GetEntry(path);
+            if (entry == null)
+            {
+                System.Diagnostics.Trace.TraceWarning($"DOCX image part '{path}' is missing; image skipped.");
+                return null;
+            }
             if (entry.Length > MaxImageBytes)
                 throw new InvalidDataException($"DOCX image '{path}' exceeds the 16 MiB limit.");
             using var stream = entry.Open();
@@ -1137,11 +1205,25 @@ internal static class DocxTextReader
             var width = ParseTwips((string?)extent?.Attribute("cx")) / 9525f;
             var height = ParseTwips((string?)extent?.Attribute("cy")) / 9525f;
             using var imageStream = new MemoryStream(data.ToArray(), writable: false);
-            using var image = System.Drawing.Image.FromStream(imageStream, useEmbeddedColorManagement: false, validateImageData: true);
-            if (width <= 0 || height <= 0)
+            try
             {
-                width = image.Width;
-                height = image.Height;
+                using var image = System.Drawing.Image.FromStream(imageStream, useEmbeddedColorManagement: false, validateImageData: true);
+                if (width <= 0 || height <= 0)
+                {
+                    width = image.Width;
+                    height = image.Height;
+                }
+            }
+            catch (ArgumentException)
+            {
+                System.Diagnostics.Trace.TraceWarning($"DOCX image '{path}' is invalid; image skipped.");
+                return null;
+            }
+            catch (OutOfMemoryException)
+            {
+                // GDI+ reports invalid image formats as OutOfMemoryException.
+                System.Diagnostics.Trace.TraceWarning($"DOCX image '{path}' could not be decoded; image skipped.");
+                return null;
             }
             return new DocxInlineRun
             {
@@ -1149,6 +1231,21 @@ internal static class DocxTextReader
                 ImageWidth = width,
                 ImageHeight = height
             };
+        }
+
+        public DocxTableBorders ResolveTableBorders(XElement table, bool cellBorders, XElement? cellProperties = null)
+        {
+            var tableProperties = table.Element(W + "tblPr");
+            var styleId = (string?)tableProperties?.Element(W + "tblStyle")?.Attribute(W + "val") ?? _defaultTableStyle;
+            var result = new DocxTableBorders();
+            foreach (var style in GetStyleChain(styleId, "table"))
+            {
+                var styleProperties = style.Element(W + (cellBorders ? "tcPr" : "tblPr"));
+                MergeBorders(result, ReadBorders(styleProperties?.Element(W + (cellBorders ? "tcBorders" : "tblBorders"))));
+            }
+            var directProperties = cellBorders ? cellProperties : tableProperties;
+            MergeBorders(result, ReadBorders(directProperties?.Element(W + (cellBorders ? "tcBorders" : "tblBorders"))));
+            return result;
         }
 
         public List<XElement> GetParagraphProperties(XElement paragraph)
