@@ -967,7 +967,6 @@ internal static class DocxTextReader
         private readonly Dictionary<(int NumberId, int Level), int> _startOverrides = new();
         private readonly Dictionary<(int NumberId, int Level), NumberLevel> _levelOverrides = new();
         private readonly Dictionary<int, int[]> _counters = new();
-        private readonly HashSet<(int NumberId, int Level)> _appliedOverrides = new();
 
         public static DocxNumbering Read(XElement? root)
         {
@@ -1018,15 +1017,12 @@ internal static class DocxTextReader
             if (level == null)
                 return levelIndex == 0 ? "\u2022" : null;
 
-            if (!_counters.TryGetValue(abstractId, out var counters))
-                _counters[abstractId] = counters = new int[9];
+            if (!_counters.TryGetValue(numberId, out var counters))
+                _counters[numberId] = counters = new int[9];
             var overrideKey = (numberId, levelIndex);
             if (_startOverrides.TryGetValue(overrideKey, out var startOverride))
-            {
-                var firstUse = _appliedOverrides.Add(overrideKey);
-                counters[levelIndex] = firstUse || counters[levelIndex] == 0
+                counters[levelIndex] = counters[levelIndex] == 0
                     ? startOverride : counters[levelIndex] + 1;
-            }
             else
                 counters[levelIndex] = counters[levelIndex] == 0 ? level.Start : counters[levelIndex] + 1;
             for (var index = levelIndex + 1; index < counters.Length; index++) counters[index] = 0;
@@ -1037,7 +1033,8 @@ internal static class DocxTextReader
                 var value = counters[index];
                 var parentLevel = GetLevel(numberId, abstractId, index);
                 if (value == 0 && parentLevel != null)
-                    value = parentLevel.Start;
+                    value = _startOverrides.TryGetValue((numberId, index), out var parentStart)
+                        ? parentStart : parentLevel.Start;
                 var format = parentLevel?.Format ?? level.Format;
                 marker = marker.Replace("%" + (index + 1), FormatNumber(value, format));
             }

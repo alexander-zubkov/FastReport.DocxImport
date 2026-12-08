@@ -569,24 +569,38 @@ internal static class Program
               borderTables[2][0, 0].Border.Lines == BorderLines.Top,
             "Table borders must inherit styles, honor cell overrides and default to no lines.");
 
-        static string NumberedItem(int numberId, string text) =>
-            "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"" + numberId +
+        static string NumberedItem(int numberId, string text, int level = 0) =>
+            "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"" + level + "\"/><w:numId w:val=\"" + numberId +
             "\"/></w:numPr></w:pPr><w:r><w:t>" + text + "</w:t></w:r></w:p>";
         var numberingRegression = "<w:numbering xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">" +
-            "<w:abstractNum w:abstractNumId=\"0\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"%1.\"/></w:lvl></w:abstractNum>" +
+            "<w:abstractNum w:abstractNumId=\"0\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"%1.\"/></w:lvl>" +
+            "<w:lvl w:ilvl=\"1\"><w:start w:val=\"1\"/><w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"%1.%2)\"/></w:lvl></w:abstractNum>" +
             "<w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num><w:num w:numId=\"2\"><w:abstractNumId w:val=\"0\"/></w:num>" +
-            "<w:num w:numId=\"3\"><w:abstractNumId w:val=\"0\"/><w:lvlOverride w:ilvl=\"0\"><w:startOverride w:val=\"7\"/></w:lvlOverride></w:num>" +
-            "<w:num w:numId=\"4\"><w:abstractNumId w:val=\"0\"/><w:lvlOverride w:ilvl=\"0\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"3\"/><w:numFmt w:val=\"upperLetter\"/><w:lvlText w:val=\"%1)\"/></w:lvl></w:lvlOverride></w:num></w:numbering>";
+            "<w:num w:numId=\"3\"><w:abstractNumId w:val=\"0\"/><w:lvlOverride w:ilvl=\"0\"><w:startOverride w:val=\"7\"/></w:lvlOverride>" +
+            "<w:lvlOverride w:ilvl=\"1\"><w:startOverride w:val=\"4\"/></w:lvlOverride></w:num>" +
+            "<w:num w:numId=\"4\"><w:abstractNumId w:val=\"0\"/><w:lvlOverride w:ilvl=\"0\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"3\"/><w:numFmt w:val=\"upperLetter\"/><w:lvlText w:val=\"%1)\"/></w:lvl></w:lvlOverride></w:num>" +
+            "<w:num w:numId=\"5\"><w:abstractNumId w:val=\"0\"/><w:lvlOverride w:ilvl=\"0\"><w:startOverride w:val=\"5\"/></w:lvlOverride></w:num></w:numbering>";
         using var numberedDoc = Package(
             ("word/document.xml", Utf8("<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>" +
                 NumberedItem(1, "one") + NumberedItem(2, "two") + NumberedItem(3, "three") +
-                NumberedItem(3, "four") + NumberedItem(1, "five") + NumberedItem(4, "six") + "</w:body></w:document>")),
+                NumberedItem(3, "four") + NumberedItem(1, "five") + NumberedItem(4, "six") +
+                NumberedItem(2, "seven") + NumberedItem(4, "eight") +
+                NumberedItem(1, "a", 1) + NumberedItem(2, "b", 1) + NumberedItem(1, "c", 1) +
+                NumberedItem(2, "nine") + NumberedItem(2, "d", 1) +
+                NumberedItem(1, "ten") + NumberedItem(1, "e", 1) +
+                NumberedItem(3, "f", 1) + NumberedItem(3, "g", 1) + NumberedItem(3, "eleven") +
+                NumberedItem(3, "h", 1) + NumberedItem(4, "i", 1) + NumberedItem(5, "j", 1) +
+                "</w:body></w:document>")),
             ("word/numbering.xml", Utf8(numberingRegression)));
         using var numberedReport = new Report();
         plugin.LoadReport(numberedReport, numberedDoc);
         var numberedTexts = numberedReport.AllObjects.OfType<DataBand>().Single().Objects.OfType<TextObject>().Select(item => item.Text).ToArray();
-        Check(numberedTexts.SequenceEqual(new[] { "1.\tone", "2.\ttwo", "7.\tthree", "8.\tfour", "9.\tfive", "C)\tsix" }),
-            "Numbering must continue by abstract list and apply instance overrides on first use.");
+        Check(numberedTexts.SequenceEqual(new[] {
+            "1.\tone", "1.\ttwo", "7.\tthree", "8.\tfour", "2.\tfive", "C)\tsix",
+            "2.\tseven", "D)\teight", "2.1)\ta", "2.1)\tb", "2.2)\tc",
+            "3.\tnine", "3.1)\td", "3.\tten", "3.1)\te",
+            "8.4)\tf", "8.5)\tg", "9.\televen", "9.4)\th", "D.1)\ti", "5.1)\tj"
+        }), "Numbering instances must have independent counters, nested levels, and overrides.");
 
         var skippedImagesXml = "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><w:body><w:p><w:r><w:t>kept</w:t>" +
             imageDrawing.Replace("r:embed=\"IMAGE_REL\"", "r:link=\"external\"") +
