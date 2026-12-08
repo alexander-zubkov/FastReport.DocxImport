@@ -1,17 +1,10 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFrameworks>net462;net6.0-windows</TargetFrameworks>
-    <LangVersion>10.0</LangVersion>
-    <UseWindowsForms>true</UseWindowsForms>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
     <NoWarn>$(NoWarn);NETSDK1138</NoWarn>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\FastReport.DocxImport.csproj" />
-    <Compile Remove="PluginHost\**\*.cs" />
-    <Compile Remove="OpenDialogProbe.cs" />
+    <ProjectReference Include="..\FastReport.DocxImport\FastReport.DocxImport.csproj" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'net462'">
     <Reference Include="System.IO.Compression" />

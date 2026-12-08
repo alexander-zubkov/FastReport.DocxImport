@@ -1,0 +1,16 @@
+<Project>
+  <PropertyGroup>
+    <TargetFrameworks>net462;net6.0-windows</TargetFrameworks>
+    <LangVersion>10.0</LangVersion>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'FastReport.DocxImport'">
+    <Version>2025.2.5.0</Version>
+    <PackageVersion>2025.2.5.0</PackageVersion>
+    <AssemblyVersion>2025.2.5.0</AssemblyVersion>
+    <FileVersion>2025.2.5.0</FileVersion>
+    <InformationalVersion>2025.2.5.0</InformationalVersion>
+  </PropertyGroup>
+</Project>

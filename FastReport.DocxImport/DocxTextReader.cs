@@ -2,7 +2,6 @@ using System.IO.Compression;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
-using FastReport;
 
 namespace FastReport.DocxImport;
 

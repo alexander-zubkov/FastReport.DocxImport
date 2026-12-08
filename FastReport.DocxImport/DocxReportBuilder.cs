@@ -1,6 +1,3 @@
-using System.Drawing;
-using System.Windows.Forms;
-using FastReport;
 using FastReport.Table;
 using FastReport.Utils;
 

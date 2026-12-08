@@ -1,4 +1,3 @@
-using FastReport;
 using FastReport.Design;
 using FastReport.Utils;
 

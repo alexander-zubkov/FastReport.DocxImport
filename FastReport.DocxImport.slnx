@@ -1,5 +1,5 @@
 <Solution>
-  <Project Path="FastReport.DocxImport.csproj" />
-  <Project Path="tests\FastReport.DocxImport.SmokeTests.csproj" />
-  <Project Path="tests\PluginHost\PluginHost.csproj" />
+  <Project Path="FastReport.DocxImport\FastReport.DocxImport.csproj" />
+  <Project Path="FastReport.DocxImport.Tests\FastReport.DocxImport.Tests.csproj" />
+  <Project Path="FastReport.DocxImport.PluginHost\FastReport.DocxImport.PluginHost.csproj" />
 </Solution>
